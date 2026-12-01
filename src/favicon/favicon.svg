@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- score document (upper left) -->
+  <path d="M33.7 34.1L240 34.1L290.4 84.5L290.4 323.6L33.7 323.6Z" fill="#fff" stroke="#25262d" stroke-width="19.7" stroke-linejoin="round"/>
+  <path d="M240 34.1L290.4 84.5L240 84.5Z" fill="#25262d" stroke="#25262d" stroke-width="9.8" stroke-linejoin="round"/>
+  <!-- staff -->
+  <path d="M50.1 122.5H265.8M50.1 161H265.8M50.1 197.2H265.8M50.1 234.5H265.8" fill="none" stroke="#25262d" stroke-width="9"/>
+  <!-- beamed eighth notes: white outline (knocks out the staff), then notes -->
+  <path d="M63 255.1A36.3 25.6 -25 0 1 128.7 224.6A36.3 25.6 -25 0 1 63 255.1Z M161.1 230.7A36.3 25.6 -25 0 1 226.7 200A36.3 25.6 -25 0 1 161.1 230.7Z M110.7 142.8L124.7 142.8L124.7 233.4L110.7 233.4Z M208.8 121.5L222.7 121.5L222.7 209L208.8 209Z M110.7 120.5L222.7 90.6L222.7 131.1L110.7 161Z" fill="#fff" stroke="#fff" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M63 255.1A36.3 25.6 -25 0 1 128.7 224.6A36.3 25.6 -25 0 1 63 255.1Z M161.1 230.7A36.3 25.6 -25 0 1 226.7 200A36.3 25.6 -25 0 1 161.1 230.7Z M110.7 142.8L124.7 142.8L124.7 233.4L110.7 233.4Z M208.8 121.5L222.7 121.5L222.7 209L208.8 209Z M110.7 120.5L222.7 90.6L222.7 131.1L110.7 161Z" fill="#25262d"/>
+  <!-- O badge (lower right) -->
+  <path d="M198 352A154 154 0 1 1 506 352A154 154 0 1 1 198 352Z" fill="#fff"/>
+  <path d="M210 352A142 142 0 1 1 494 352A142 142 0 1 1 210 352Z" fill="#1f55b8"/>
+  <text x="352" y="423.5" text-anchor="middle" font-family="sans-serif" font-size="270" font-weight="700" fill="#fff">a</text>
+</svg>

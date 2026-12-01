@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>alphaTab Player</title>
+    <meta name="description" content="Play scores (MusicXML, Guitar Pro, AlphaTeX and more) with alphaTab rendering and Midy playback. Supports metronome, transpose, cursor, lyrics, note names, zoom, instrument selection and print.">
+    <meta property="og:title" content="alphaTab Player">
+    <meta property="og:description" content="Play scores (MusicXML, Guitar Pro, AlphaTeX and more) with alphaTab rendering and Midy playback. Supports metronome, transpose, cursor, lyrics, note names, zoom, instrument selection and print.">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>
+      (function () {
+        const saved = localStorage.getItem("darkMode");
+        const prefersDark = globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme = saved || (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-bs-theme", theme);
+      })();
+    </script>
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-F2179JXDYY"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-F2179JXDYY');
+    </script>
+    <link rel="preconnect" href="https://soundfonts.pages.dev" crossorigin>
+    <link rel="preload" href="/alphatab-player/musicxml/auld_lang_syne.musicxml" as="fetch" crossorigin>
+
+    <link rel="icon" type="image/png" href="/alphatab-player/favicon/favicon.png">
+    <link rel="icon" type="image/svg+xml" href="/alphatab-player/favicon/favicon.svg">
+    <link rel="apple-touch-icon" sizes="180x180" href="/alphatab-player/favicon/apple-touch-icon.png">
+    <link rel="manifest" href="/alphatab-player/favicon/site.webmanifest">
+    <link rel="alternate" href="https://marmooo.github.io/alphatab-player/" hreflang="x-default">
+    <link rel="alternate" href="https://marmooo.github.io/alphatab-player/ja/" hreflang="ja">
+    <link rel="alternate" href="https://marmooo.github.io/alphatab-player/en/" hreflang="en">
+
+    <link class="drop-inline-css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" crossorigin="anonymous">
+    <style>
+      .app-screen { height: 100vh; height: 100dvh; }
+      #player { height: 34px; } /* ボタン 24px + p-1 の余白 + 枠線 */
+      .loading-card { max-width: 24rem; }
+      .drag-over { border: 3px dashed var(--bs-primary) !important; background-color: var(--bs-primary-bg-subtle) !important; }
+
+      .bi { width: 1em; height: 1em; fill: currentColor; vertical-align: -.125em; flex-shrink: 0; }
+      .show-in-dark { display: none; }
+      html[data-bs-theme=dark] .show-in-light { display: none; }
+      html[data-bs-theme=dark] .show-in-dark { display: inline; }
+
+      .score-surface, #printRoot { color: #000; }
+      html[data-bs-theme=dark] .score-surface { filter: invert(.88) hue-rotate(180deg); }
+
+      /* flex 子が親の高さに収まり、.score-viewport がスクロールできるようにする */
+      #viewportContainer, .score-viewport { min-height: 0; }
+
+
+      /* alphaTab */
+      #alphaTab { position: relative; min-height: 400px; width: 100%; }
+      #alphaTab svg { display: block; max-width: none; }
+      /* iOS: invert filter が稀に SVG を消す報告があるため、必要なら外せるようクラス化はしない */
+      .at-cursor-bar {
+        background: rgba(37, 99, 235, 0.18) !important;
+        border-radius: 4px;
+      }
+      .at-cursor-beat { background: rgba(37, 99, 235, 0.9) !important; }
+      /* line / per-note: 線を細く保つ (setBounds の width=1 と合わせる) */
+      #alphaTab.cursor-thin .at-cursor-beat {
+        /* transform scale で太く見えないよう最小幅を抑える */
+        min-width: 0 !important;
+      }
+      #alphaTab.cursor-band .at-cursor-beat {
+        background: rgba(37, 99, 235, 0.35) !important;
+      }
+      .at-selection { background: rgba(37, 99, 235, 0.22) !important; }
+      #alphaTab:not(.no-highlight) .at-highlight {
+        fill: #2563eb !important;
+        stroke: #2563eb !important;
+      }
+      #alphaTab.no-cursor .at-cursor-beat { display: none !important; }
+      #alphaTab.no-bar .at-cursor-bar { display: none !important; }
+.note-names { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; z-index: 5; }
+      .note-name {
+        position: absolute; line-height: 1; white-space: nowrap; font-weight: 700; font-family: system-ui, sans-serif;
+        color: #c2410c; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff;
+      }
+
+      /*
+       * Print root: 画面上では画面外に置くが display:none にはしない。
+       * display:none だと印刷時に SVG/絶対配置の段が高さ 0 のままになるブラウザがある。
+       */
+      #printRoot {
+        position: absolute;
+        left: -100000px;
+        top: 0;
+        width: 703px;
+        overflow: visible;
+        background: #fff;
+        color: #000;
+        pointer-events: none;
+        z-index: -1;
+      }
+      #printRoot .print-page {
+        position: relative;
+        background: #fff;
+        overflow: hidden;
+        page-break-after: always;
+        break-after: page;
+      }
+      #printRoot .print-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+      #printRoot .score-surface,
+      #printRoot .at-surface,
+      html[data-bs-theme=dark] #printRoot .score-surface,
+      html[data-bs-theme=dark] #printRoot .at-surface {
+        filter: none !important;
+        color: #000;
+        background: #fff;
+      }
+      body.printing #printRoot .score-surface,
+      body.printing #printRoot .at-surface {
+        filter: none !important;
+      }
+      @page { size: A4 portrait; margin: 12mm; }
+      @media print {
+        body.printing {
+          display: block !important;
+          height: auto !important;
+          min-height: 0 !important;
+          overflow: visible !important;
+          background: #fff !important;
+          margin: 0 !important;
+          padding: 0 !important;
+        }
+        body.printing > *:not(#printRoot) {
+          display: none !important;
+        }
+        body.printing #printRoot {
+          display: block !important;
+          position: static !important;
+          left: auto !important;
+          top: auto !important;
+          width: auto !important;
+          height: auto !important;
+          overflow: visible !important;
+          pointer-events: auto !important;
+          z-index: auto !important;
+          background: #fff !important;
+          color: #000 !important;
+          filter: none !important;
+        }
+        body.printing #printRoot,
+        body.printing #printRoot * {
+          visibility: visible !important;
+          color-adjust: exact !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+      }
+
+
+      /* Settingsパネルは内容幅 (osmd の offcanvas w-auto と同じ) */
+      #toolbar.offcanvas { width: auto; max-width: 100vw; }
+      #toolbar .offcanvas-body { min-width: 18rem; }
+
+      .favicon { vertical-align: -0.25em; }
+
+      #alertArea { top: 4.5rem; z-index: 1080; width: min(680px, 100%); }
+    </style>
+    <script data-ad-client="ca-pub-6459713332128733" async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+  </head>
+  <body data-sample="musicxml/auld_lang_syne.musicxml" data-sample-title="Auld Lang Syne">
+  <!-- SoundFont 選択モーダル (再生バーのボタンから開く) -->
+    <div class="modal" id="soundFontModal" tabindex="-1" aria-labelledby="soundFontModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="soundFontModalLabel">SoundFont Library</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <form id="soundFontList" class="modal-body"></form>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通知 (?q= で渡された Score を開けなかったときなど) -->
+    <div id="alertArea" class="position-fixed start-50 translate-middle-x px-3"></div>
+
+    <!-- 1画面分のアプリ。footer はこの下に置く -->
+    <div class="app-screen app-screen-fixed d-flex flex-column">
+
+      <header>
+        <!-- ナビバー -->
+        <nav class="navbar navbar-expand">
+          <div class="container flex-wrap">
+            <a class="navbar-brand" href="/alphatab-player/">
+              <img class="favicon" alt="" src="/alphatab-player/favicon/favicon.svg" width="32" height="32">
+              alphaTab Player
+            </a>
+            <div class="navbar-nav gap-1">
+              <!-- ファイルを開く -->
+              <label class="btn btn-primary btn-sm d-inline-flex align-items-center gap-2 shadow-sm">
+                <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#folder2-open"></use></svg>
+                <span>Open score</span>
+                <input
+                  type="file"
+                  id="fileInput"
+                  accept=".gp,.gp3,.gp4,.gp5,.gpx,.musicxml,.xml,.mxl,.capx,.alphatex,.tex"
+                  class="d-none"
+                >
+              </label>
+              
+              <!-- 設定 (右のパネル) の開閉 -->
+              <button
+                id="btnSettings"
+                type="button"
+                class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2"
+                data-bs-toggle="offcanvas"
+                data-bs-target="#toolbar"
+                aria-controls="toolbar"
+                title="Show/hide settings"
+                aria-label="Show/hide settings"
+              >
+                <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#sliders"></use></svg>
+                <span class="d-none d-sm-inline">Settings</span>
+              </button>
+              <!-- 言語の切り替え (選ぶと /alphatab-player/<言語>/ に移動する) -->
+              <select title="Language" id="lang" class="form-select form-select-sm w-auto">
+                <option value="ja">日本語</option>
+                <option value="en" selected>English</option>
+              </select>
+              <!-- ダークモードの切り替え -->
+              <button id="toggleDarkMode" type="button" class="btn btn-outline-secondary btn-sm" title="Toggle dark mode" aria-label="Toggle dark mode">
+                <svg class="bi show-in-light" aria-hidden="true"><use href="/alphatab-player/icons.svg#moon-stars-fill"></use></svg>
+                <svg class="bi show-in-dark" aria-hidden="true"><use href="/alphatab-player/icons.svg#sun-fill"></use></svg>
+              </button>
+            </div>
+          </div>
+        </nav>
+
+        <!-- 再生バー (常に表示): @marmooo/midi-player の <midi-player> が #player に入る -->
+        <section class="app-player bg-body border-bottom shadow-sm">
+          <div class="container-xxl py-2">
+            <div class="d-flex align-items-center gap-1">
+              <div id="player" class="flex-grow-1"></div>
+              <button type="button" id="btnMetronome" class="btn p-0" title="Metronome" aria-label="Metronome" aria-pressed="false">
+                <svg width="24" height="24" aria-hidden="true"><use href="/alphatab-player/icons.svg#icon-metronome"></use></svg>
+              </button>
+              <button type="button" id="btnSoundFont" class="btn p-0" title="SoundFont Library" aria-label="SoundFont Library" data-bs-toggle="modal" data-bs-target="#soundFontModal">
+                <svg width="24" height="24" aria-hidden="true"><use href="/alphatab-player/icons.svg#icon-soundfont"></use></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+      </header>
+
+      <!-- メインコンテンツ (Scoreビューポート) -->
+      <main class="container-xxl flex-fill d-flex flex-column position-relative overflow-hidden py-3 py-sm-4">
+        <div id="viewportContainer" class="card flex-fill shadow overflow-hidden position-relative">
+          <!-- スクロール可能な楽譜表示領域 -->
+          <div id="alphaTabViewport" class="score-viewport flex-fill overflow-auto position-relative z-0 p-3">
+            <div id="alphaTab" class="w-100 score-surface"></div>
+          </div>
+  <!-- ローディングオーバーレイ -->
+          <div id="loadingOverlay" class="loading-overlay position-absolute top-0 start-0 w-100 h-100 d-flex flex-column align-items-center justify-content-center bg-body bg-opacity-75 z-1">
+            <div class="loading-card bg-body p-4 rounded-4 shadow-lg border d-flex flex-column align-items-center text-center">
+              <div class="spinner-border loading-spinner text-primary mb-3" role="status"></div>
+              <h3 id="loadingTitle" class="small fw-bold mb-1">Preparing audio and score…</h3>
+              <p id="loadingDetail" class="text-xs text-secondary mb-3">Loading SoundFont</p>
+              <div class="progress w-100 border">
+                <div id="loadingProgress" class="progress-bar" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- ツールバー: 右に開くパネル。Playback・Stopped・リピート・Metronome・シークバー以外の操作はここにまとめる -->
+    <div class="offcanvas offcanvas-end w-auto" tabindex="-1" id="toolbar" aria-labelledby="toolbarLabel">
+      <div class="offcanvas-header">
+        <h5 class="offcanvas-title" id="toolbarLabel">Settings</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+      </div>
+      <div class="offcanvas-body">
+        <section class="pb-3 mb-3 border-bottom">
+          <h3 class="h6 text-body-secondary mb-2">Playback</h3>
+          <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+            <span class="d-inline-flex align-items-center gap-2"><svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#arrow-down-up"></use></svg>Transpose</span>
+            <select id="transposeSelect" class="form-select form-select-sm w-auto" title="Transpose in semitones (display and playback)"></select>
+          </div>
+        </section>
+        <section class="d-none" aria-hidden="true">
+          <!-- midi-player 連携用の隠れコントロール (画面には出さない) -->
+          <select id="speedSelect"><option value="0.5">0.5x</option><option value="0.75">0.75x</option><option value="1.0" selected>1.0x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option></select>
+          <button id="btnMute" type="button">
+            <svg id="volumeIcon" class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#volume-up-fill"></use></svg>
+          </button>
+          <input type="range" id="volumeSlider" min="0" max="100" value="80">
+        </section>
+        <section class="pb-3 mb-3 border-bottom">
+          <h3 class="h6 text-body-secondary mb-2">Display</h3>
+        <div class="form-check mb-2">
+          <input type="checkbox" id="chkMeasure" class="form-check-input" checked>
+          <label class="form-check-label" for="chkMeasure" title="Highlight the current measure">Measure</label>
+        </div>
+        <div class="form-check mb-2">
+          <input type="checkbox" id="chkNotes" class="form-check-input" checked>
+          <label class="form-check-label" for="chkNotes" title="Color the notes being played">Notes</label>
+        </div>
+        <div id="lyricsLabel" class="form-check mb-2" title="Show lyrics">
+          <input type="checkbox" id="chkLyrics" class="form-check-input" checked>
+          <label class="form-check-label" for="chkLyrics">Lyrics</label>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <div class="form-check mb-0">
+            <input type="checkbox" id="chkNoteNames" class="form-check-input">
+            <label class="form-check-label" for="chkNoteNames" title="Show note names above and below the notes">Note names</label>
+          </div>
+          <select id="noteNameSystem" class="form-select form-select-sm w-auto d-none" title="Note name notation"></select>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <div class="form-check mb-0">
+            <input type="checkbox" id="chkCursor" class="form-check-input" checked>
+            <label class="form-check-label" for="chkCursor" title="Show the playback cursor (vertical line)">Cursor</label>
+          </div>
+          <select id="cursorStyle" class="form-select form-select-sm w-auto" title="Cursor style">
+            <option value="smooth" selected>Line (smooth)</option>
+            <option value="thin">Line (per note)</option>
+            <option value="band">Band</option>
+          </select>
+        </div>
+        </section>
+        <section class="pb-3 mb-3 border-bottom">
+          <h3 class="h6 text-body-secondary mb-2">Score</h3>
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <span class="d-inline-flex align-items-center gap-2">
+            <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#sliders"></use></svg>
+            Stave style
+          </span>
+          <select id="staveProfileSelect" class="form-select form-select-sm w-auto" title="Stave style">
+            <option value="default">Default (standard)</option>
+            <option value="score">Score only</option>
+            <option value="scoreTab">Score + tab</option>
+            <option value="tab">Tab only</option>
+          </select>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <span class="d-inline-flex align-items-center gap-2">Layout</span>
+          <div class="btn-group btn-group-sm" role="group" aria-label="Layout">
+            <button id="btnLayoutPage" type="button" class="btn btn-outline-secondary active" title="Page layout" aria-label="Page layout">
+              <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#file-earmark-text"></use></svg>
+            </button>
+            <button id="btnLayoutHorizontal" type="button" class="btn btn-outline-secondary" title="Horizontal scroll" aria-label="Horizontal scroll">
+              <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#arrow-left-right"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div class="d-flex align-items-center justify-content-between gap-3 mb-2">
+          <span class="d-inline-flex align-items-center gap-2">Zoom</span>
+          <div class="input-group input-group-sm w-auto">
+            <button id="btnZoomOut" type="button" class="btn btn-outline-secondary" title="Zoom out" aria-label="Zoom out">
+              <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#zoom-out"></use></svg>
+            </button>
+            <span id="zoomLevel" class="input-group-text font-monospace">100%</span>
+            <button id="btnZoomIn" type="button" class="btn btn-outline-secondary" title="Zoom in" aria-label="Zoom in">
+              <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#zoom-in"></use></svg>
+            </button>
+          </div>
+        </div>
+        <div id="trackSelector" class="pt-2">
+          <div class="d-flex align-items-center justify-content-between mb-1">
+            <span class="d-inline-flex align-items-center gap-2"><svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#layers"></use></svg><span><span id="tracksLabel">Instruments</span></span></span>
+            <button id="btnShowAllTracks" type="button" class="btn btn-outline-secondary btn-sm">Show all</button>
+          </div>
+          <div id="trackList" class="d-grid gap-1"></div>
+        </div>
+        </section>
+        <section class="pb-3 mb-3 border-bottom">
+          <h3 class="h6 text-body-secondary mb-2">Other</h3>
+        <button
+          id="btnPrint"
+          type="button"
+          class="btn btn-outline-secondary btn-sm w-100 d-inline-flex align-items-center justify-content-center gap-2"
+          title="Print the current score (A4 portrait)"
+        >
+          <svg class="bi" aria-hidden="true"><use href="/alphatab-player/icons.svg#printer"></use></svg>
+          Print
+        </button>
+      </section>
+      </div>
+    </div>
+
+    <footer class="pt-5 alert text-center">
+      <div class="d-flex justify-content-center text-start flex-wrap">
+        <div class="table-responsive text-nowrap">
+          <h6>Sheetmusic apps</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/free-scores/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/free-scores/">Free Scores</a>
+                </td>
+                <td>A collection of free sheet music.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/alphatab-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/alphatab-player/">alphaTab Player</a>
+                </td>
+                <td>Play sheet music with alphaTab.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/osmd-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/osmd-player/">OSMD Player</a>
+                </td>
+                <td>Play sheet music with OSMD.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/verovio-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/verovio-player/">Verovio Player</a>
+                </td>
+                <td>Play sheet music with Verovio.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-responsive text-nowrap">
+          <h6>MIDI apps</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/free-midi/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/free-midi/">Free MIDI</a>
+                </td>
+                <td>A collection of free MIDI files.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2audio/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2audio/">midi2audio</a>
+                </td>
+                <td>Convert MIDI to audio.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/humidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/humidy/">Humidy</a>
+                </td>
+                <td>GM2 MIDI mixer.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/timidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/timidy/">Timidy</a>
+                </td>
+                <td>Timidity++ style MIDI player.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/piano-visualizer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/piano-visualizer/">Piano Visualizer</a>
+                </td>
+                <td>Beautiful piano visualizer.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2abc/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2abc/">midi2abc</a>
+                </td>
+                <td>Convert MIDI to ABC notation.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-responsive text-nowrap">
+          <h6>MPE MIDI controllers / instruments</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/doremi-piano/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/doremi-piano/">Doremi Piano</a>
+                </td>
+                <td>Piano-style controller.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/4x4pad/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/4x4pad/">4x4pad</a>
+                </td>
+                <td>4×4 grid controller.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/celltone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/celltone/">Celltone</a>
+                </td>
+                <td>Janko-layout grid controller.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/isotone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/isotone/">Isotone</a>
+                </td>
+                <td>Grid controller optimized for chords.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/hexatone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/hexatone/">Hexatone</a>
+                </td>
+                <td>Hexagonal Wicki-Hayden controller.</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/glisstone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/glisstone/">Glisstone</a>
+                </td>
+                <td>Hexagonal controller for glissando.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pt-3">
+        <a class="px-1" href="/">Home</a>
+        <a class="px-1" href="/terms/">Terms</a>
+        <a class="px-1" href="https://github.com/marmooo/alphatab-player">Contact</a>
+      </div>
+      <div class="text-muted">&copy; <a href="https://github.com/marmooo">marmooo</a></div>
+    </footer>
+
+    <!-- ツールバー (右のパネル) は、navbar とPlaybackバーの下から始める (ボタンやシークバーを隠さない) -->
+
+
+    <!-- 画面に出す文言。JS が msg("キー") で読む。{名前} の部分は、実行時に値に置き換わる。ページの言語に合わせて書き換える -->
+    <!-- GM (General MIDI) の音色名。MusicXML に楽器名が無いとき、MIDI プログラム番号 (1〜128) から名前を補う。ページの言語に合わせて書き換える -->
+    <template id="midi-instrument">
+      <select class="form-select form-select-sm w-auto">
+        <option>Acoustic Piano</option>
+        <option>Bright Piano</option>
+        <option>Electric Grand Piano</option>
+        <option>Honky-tonk Piano</option>
+        <option>Electric Piano</option>
+        <option>Electric Piano 2</option>
+        <option>Harpsichord</option>
+        <option>Clavi</option>
+        <option>Celesta</option>
+        <option>Glockenspiel</option>
+        <option>Music box</option>
+        <option>Vibraphone</option>
+        <option>Marimba</option>
+        <option>Xylophone</option>
+        <option>Tubular Bell</option>
+        <option>Dulcimer</option>
+        <option>Drawbar Organ</option>
+        <option>Percussive Organ</option>
+        <option>Rock Organ</option>
+        <option>Church organ</option>
+        <option>Reed organ</option>
+        <option>Accordion</option>
+        <option>Harmonica</option>
+        <option>Tango Accordion</option>
+        <option>Acoustic Guitar (nylon)</option>
+        <option>Acoustic Guitar (steel)</option>
+        <option>Electric Guitar (jazz)</option>
+        <option>Electric Guitar (clean)</option>
+        <option>Electric Guitar (muted)</option>
+        <option>Overdriven Guitar</option>
+        <option>Distortion Guitar</option>
+        <option>Guitar harmonics</option>
+        <option>Acoustic Bass</option>
+        <option>Electric Bass (finger)</option>
+        <option>Electric Bass (pick)</option>
+        <option>Fretless Bass</option>
+        <option>Slap Bass 1</option>
+        <option>Slap Bass 2</option>
+        <option>Synth Bass 1</option>
+        <option>Synth Bass 2</option>
+        <option>Violin</option>
+        <option>Viola</option>
+        <option>Cello</option>
+        <option>Double bass</option>
+        <option>Tremolo Strings</option>
+        <option>Pizzicato Strings</option>
+        <option>Orchestral Harp</option>
+        <option>Timpani</option>
+        <option>String Ensemble 1</option>
+        <option>String Ensemble 2</option>
+        <option>Synth Strings 1</option>
+        <option>Synth Strings 2</option>
+        <option>Voice Aahs</option>
+        <option>Voice Oohs</option>
+        <option>Synth Voice</option>
+        <option>Orchestra Hit</option>
+        <option>Trumpet</option>
+        <option>Trombone</option>
+        <option>Tuba</option>
+        <option>Muted Trumpet</option>
+        <option>French horn</option>
+        <option>Brass Section</option>
+        <option>Synth Brass 1</option>
+        <option>Synth Brass 2</option>
+        <option>Soprano Sax</option>
+        <option>Alto Sax</option>
+        <option>Tenor Sax</option>
+        <option>Baritone Sax</option>
+        <option>Oboe</option>
+        <option>English Horn</option>
+        <option>Bassoon</option>
+        <option>Clarinet</option>
+        <option>Piccolo</option>
+        <option>Flute</option>
+        <option>Recorder</option>
+        <option>Pan Flute</option>
+        <option>Blown Bottle</option>
+        <option>Shakuhachi</option>
+        <option>Whistle</option>
+        <option>Ocarina</option>
+        <option>Lead 1 (square)</option>
+        <option>Lead 2 (sawtooth)</option>
+        <option>Lead 3 (calliope)</option>
+        <option>Lead 4 (chiff)</option>
+        <option>Lead 5 (charang)</option>
+        <option>Lead 6 (voice)</option>
+        <option>Lead 7 (fifths)</option>
+        <option>Lead 8 (bass + lead)</option>
+        <option>Pad 1 (Fantasia)</option>
+        <option>Pad 2 (warm)</option>
+        <option>Pad 3 (polysynth)</option>
+        <option>Pad 4 (choir)</option>
+        <option>Pad 5 (bowed)</option>
+        <option>Pad 6 (metallic)</option>
+        <option>Pad 7 (halo)</option>
+        <option>Pad 8 (sweep)</option>
+        <option>FX 1 (rain)</option>
+        <option>FX 2 (soundtrack)</option>
+        <option>FX 3 (crystal)</option>
+        <option>FX 4 (atmosphere)</option>
+        <option>FX 5 (brightness)</option>
+        <option>FX 6 (goblins)</option>
+        <option>FX 7 (echoes)</option>
+        <option>FX 8 (sci-fi)</option>
+        <option>Sitar</option>
+        <option>Banjo</option>
+        <option>Shamisen</option>
+        <option>Koto</option>
+        <option>Kalimba</option>
+        <option>Bagpipe</option>
+        <option>Fiddle</option>
+        <option>Shanai</option>
+        <option>Tinkle Bell</option>
+        <option>Agogo</option>
+        <option>Steel Drums</option>
+        <option>Woodblock</option>
+        <option>Taiko Drum</option>
+        <option>Melodic Tom</option>
+        <option>Synth Drum</option>
+        <option>Reverse Cymbal</option>
+        <option>Guitar Fret Noise</option>
+        <option>Breath Noise</option>
+        <option>Seashore</option>
+        <option>Bird Tweet</option>
+        <option>Telephone Ring</option>
+        <option>Helicopter</option>
+        <option>Applause</option>
+        <option>Gunshot</option>
+      </select>
+    </template>
+
+    <template id="messages">
+      <p data-key="loadingSoundFont">Loading SoundFont…</p>
+      <p data-key="failedSoundFontList">Failed to load the SoundFont list:</p>
+      <p data-key="failedSoundFont">Failed to load the SoundFont:</p>
+      <p data-key="initializing">Initializing…</p>
+      <p data-key="initializingAlphaTab">Initializing alphaTab…</p>
+      <p data-key="ready">Ready</p>
+      <p data-key="failedPrepareAudio">Failed to prepare audio</p>
+      <p data-key="playing">Playing</p>
+      <p data-key="paused">Paused</p>
+      <p data-key="anErrorOccurred">An error occurred</p>
+      <p data-key="loadError">Load error</p>
+      <p data-key="failedLoadScoreOrSf">Failed to load score or sound font</p>
+      <p data-key="parsingScore">Parsing score…</p>
+      <p data-key="loadingTitle">Loading “{title}”</p>
+      <p data-key="failedLoadScore">Failed to load score:</p>
+      <p data-key="supportsFormats">This page supports {formats}.</p>
+      <p data-key="details">Details: {reason}</p>
+      <p data-key="none">(none)</p>
+      <p data-key="unsupportedFormat">Unsupported format</p>
+      <p data-key="couldNotFetchScore">Could not fetch score</p>
+      <p data-key="fetchSampleFailed">Failed to load sample score:</p>
+      <p data-key="failedTransposeAudio">Failed to update audio for transpose</p>
+      <p data-key="instruments">Instruments</p>
+      <p data-key="unpackingMxl">Unpacking MXL…</p>
+      <p data-key="unpackingMxlTitle">Unpacking compressed MusicXML (.mxl)…</p>
+      <p data-key="couldNotLoadSoundFont">Could not load SoundFont</p>
+      <p data-key="couldNotFetchSoundFontList">Could not fetch SoundFont list</p>
+      <p data-key="pausedStatus">Paused</p>
+      <p data-key="stopped">Stopped</p>
+      <p data-key="finished">Finished</p>
+      <p data-key="failedStartPlayback">Failed to start playback</p>
+      <p data-key="scoreCouldNotBeLoaded">Score could not be loaded</p>
+      <p data-key="mxlNoXml">No valid MusicXML file was found in the .mxl</p>
+      <p data-key="mxlFailed">Failed to extract the MXL file: {message}</p>
+    </template>
+
+    <script type="module" src="/alphatab-player/index.js"></script>
+  </body>
+</html>
