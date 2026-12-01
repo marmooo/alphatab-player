@@ -199,7 +199,7 @@
 
       <header>
         <!-- ナビバー -->
-        <nav class="navbar navbar-expand">
+        <nav class="navbar navbar-expand pb-0">
           <div class="container flex-wrap">
             <a class="navbar-brand" href="/alphatab-player/">
               <img class="favicon" alt="" src="/alphatab-player/favicon/favicon.svg" width="32" height="32">
@@ -248,7 +248,7 @@
 
         <!-- 再生バー (常に表示): @marmooo/midi-player の <midi-player> が #player に入る -->
         <section class="app-player bg-body border-bottom shadow-sm">
-          <div class="container-xxl py-2">
+          <div class="container-xxl">
             <div class="d-flex align-items-center gap-1">
               <div id="player" class="flex-grow-1"></div>
               <button type="button" id="btnMetronome" class="btn p-0" title="メトロノーム" aria-label="メトロノーム" aria-pressed="false">
@@ -263,7 +263,7 @@
       </header>
 
       <!-- メインコンテンツ (Scoreビューポート) -->
-      <main class="container-xxl flex-fill d-flex flex-column position-relative overflow-hidden py-3 py-sm-4">
+      <main class="container-xxl flex-fill d-flex flex-column position-relative overflow-hidden">
         <div id="viewportContainer" class="card flex-fill shadow overflow-hidden position-relative">
           <!-- スクロール可能な楽譜表示領域 -->
           <div id="alphaTabViewport" class="score-viewport flex-fill overflow-auto position-relative z-0 p-3">
