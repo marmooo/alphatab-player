@@ -1,7 +1,11 @@
 import * as alphaTab from "https://cdn.jsdelivr.net/npm/@coderline/alphatab@1.9.0/dist/alphaTab.min.mjs";
 import { Midy } from "https://cdn.jsdelivr.net/gh/marmooo/midy@0.7.6/dist/midy.wasm.js";
 import { MIDIPlayer } from "https://cdn.jsdelivr.net/npm/@marmooo/midi-player@0.1.0/+esm";
-import { Offcanvas } from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
+import {
+  Alert,
+  Modal,
+  Offcanvas,
+} from "https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/+esm";
 import {
   strFromU8,
   unzipSync,
@@ -1789,8 +1793,8 @@ function showNotice(type, title, lines) {
   const close = document.createElement("button");
   close.type = "button";
   close.className = "btn-close";
-  close.setAttribute("data-bs-dismiss", "alert");
   close.setAttribute("aria-label", "Close");
+  close.addEventListener("click", () => Alert.getOrCreateInstance(box).close());
   box.append(close);
   document.getElementById("alertArea").append(box);
 }
@@ -2750,6 +2754,7 @@ function buildTrackSelector(score) {
 function setupEventListeners() {
   const soundFontModalEl = document.getElementById("soundFontModal");
   if (soundFontModalEl) {
+    Modal.getOrCreateInstance(soundFontModalEl);
     soundFontModalEl.addEventListener("show.bs.modal", loadSoundFontList);
   }
   setupNoteNameSystems(noteNameSystemSelect);
