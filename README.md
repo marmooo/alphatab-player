@@ -10,3 +10,10 @@ cursor, lyrics, note names, zoom, instrument selection and print.
 ```
 bash build.sh
 ```
+
+## Attribution
+
+Score rendering uses [alphaTab](https://github.com/CoderLine/alphaTab)
+(MPL-2.0).
+
+This project is not affiliated with or endorsed by the alphaTab project.
