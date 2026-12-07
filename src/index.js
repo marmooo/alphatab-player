@@ -1097,6 +1097,7 @@ async function ensureMidy() {
     if (audioContext.state === "running") await audioContext.suspend();
   }
   midy = new Midy(audioContext);
+  midy.cacheMode = "chunk";
   midiPlayer = new MIDIPlayer(midy);
   // 既定の分割 SoundFont。URL は指定しない
   setupMidiPlayerUi();
