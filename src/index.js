@@ -9,7 +9,7 @@ import {
 import {
   strFromU8,
   unzipSync,
-} from "https://cdn.jsdelivr.net/npm/fflate@0.8.3/+esm";
+} from "https://cdn.jsdelivr.net/npm/fflate@0.8.4/+esm";
 
 function toggleDarkMode() {
   const html = document.documentElement;
