@@ -67,100 +67,145 @@ function loadScore(source, settings) {
 // excluded: MIDI にはあるが、採点の対象にしないので一覧に入らない音の数 (装飾音符・デッド音)
 function check(name, source, expectations = {}) {
   Deno.test(name, () => {
-  const settings = new alphaTab.Settings();
-  const score = loadScore(source, settings);
-  const midiFile = new alphaTab.midi.MidiFile();
-  midiFile.format = alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
-  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile, true);
-  const generator = new alphaTab.midi.MidiFileGenerator(score, settings, handler);
-  generator.generate();
-  const bytes = midiFile.toBinary();
-  const tempoMap = readTempoMap(bytes);
-  const played = collectPlayedNotes({
-    score,
-    tickLookup: generator.tickLookup,
-    tickShift: handler.tickShift,
-    toSeconds: (tick) => ticksToSeconds(tick, tempoMap),
-    graceTypeNone: alphaTab.model.GraceType.None,
-  });
-
-  const counts = new Map();
-  const noteOns = readNoteOns(bytes);
-  for (let i = 0; i < noteOns.length; i++) {
-    const key = `${noteOns[i].tick}|${noteOns[i].key}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  let notInMidi = 0;
-  let sorted = true;
-  for (let i = 0; i < played.length; i++) {
-    const key = `${played[i].tick}|${played[i].pitch}`;
-    const count = counts.get(key) ?? 0;
-    if (count > 0) counts.set(key, count - 1);
-    else notInMidi++;
-    if (i > 0 && played[i - 1].sec > played[i].sec) sorted = false;
-  }
-  let midiNotInPlayed = 0;
-  for (const count of counts.values()) midiNotInPlayed += count;
-
-  const errors = [];
-  if (notInMidi !== 0) errors.push(`MIDI にない音符 ${notInMidi} 個`);
-  if (midiNotInPlayed !== (expectations.excluded ?? 0)) {
-    errors.push(
-      `一覧にない MIDI のノートオン ${midiNotInPlayed} 個 (除外する音は ${
-        expectations.excluded ?? 0
-      } 個のはず)`,
+    const settings = new alphaTab.Settings();
+    const score = loadScore(source, settings);
+    const midiFile = new alphaTab.midi.MidiFile();
+    midiFile.format = alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
+    const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile, true);
+    const generator = new alphaTab.midi.MidiFileGenerator(
+      score,
+      settings,
+      handler,
     );
-  }
-  if (!sorted) errors.push("sec の昇順になっていない");
-  if (expectations.notes !== undefined && played.length !== expectations.notes) {
-    errors.push(`音符数 ${played.length} (期待 ${expectations.notes})`);
-  }
-  const playedBars = generator.tickLookup.masterBars.length;
-  if (
-    expectations.playedBars !== undefined && playedBars !== expectations.playedBars
-  ) {
-    errors.push(`演奏される小節 ${playedBars} (期待 ${expectations.playedBars})`);
-  }
-  const lastPass = played.reduce((max, n) => Math.max(max, n.pass), 0);
-  if (expectations.passes !== undefined && lastPass !== expectations.passes) {
-    errors.push(`最大の pass ${lastPass} (期待 ${expectations.passes})`);
-  }
-  if (errors.length > 0) throw new Error(errors.join("\n"));
+    generator.generate();
+    const bytes = midiFile.toBinary();
+    const tempoMap = readTempoMap(bytes);
+    const played = collectPlayedNotes({
+      score,
+      tickLookup: generator.tickLookup,
+      tickShift: handler.tickShift,
+      toSeconds: (tick) => ticksToSeconds(tick, tempoMap),
+      graceTypeNone: alphaTab.model.GraceType.None,
+    });
+
+    const counts = new Map();
+    const noteOns = readNoteOns(bytes);
+    for (let i = 0; i < noteOns.length; i++) {
+      const key = `${noteOns[i].tick}|${noteOns[i].key}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    let notInMidi = 0;
+    let sorted = true;
+    for (let i = 0; i < played.length; i++) {
+      const key = `${played[i].tick}|${played[i].pitch}`;
+      const count = counts.get(key) ?? 0;
+      if (count > 0) counts.set(key, count - 1);
+      else notInMidi++;
+      if (i > 0 && played[i - 1].sec > played[i].sec) sorted = false;
+    }
+    let midiNotInPlayed = 0;
+    for (const count of counts.values()) midiNotInPlayed += count;
+
+    const errors = [];
+    if (notInMidi !== 0) errors.push(`MIDI にない音符 ${notInMidi} 個`);
+    if (midiNotInPlayed !== (expectations.excluded ?? 0)) {
+      errors.push(
+        `一覧にない MIDI のノートオン ${midiNotInPlayed} 個 (除外する音は ${
+          expectations.excluded ?? 0
+        } 個のはず)`,
+      );
+    }
+    if (!sorted) errors.push("sec の昇順になっていない");
+    if (
+      expectations.notes !== undefined && played.length !== expectations.notes
+    ) {
+      errors.push(`音符数 ${played.length} (期待 ${expectations.notes})`);
+    }
+    const playedBars = generator.tickLookup.masterBars.length;
+    if (
+      expectations.playedBars !== undefined &&
+      playedBars !== expectations.playedBars
+    ) {
+      errors.push(
+        `演奏される小節 ${playedBars} (期待 ${expectations.playedBars})`,
+      );
+    }
+    const lastPass = played.reduce((max, n) => Math.max(max, n.pass), 0);
+    if (expectations.passes !== undefined && lastPass !== expectations.passes) {
+      errors.push(`最大の pass ${lastPass} (期待 ${expectations.passes})`);
+    }
+    if (errors.length > 0) throw new Error(errors.join("\n"));
   });
 }
 
-const header = '\\title "t"\n\\tempo 100\n.\n\\track "P"\n\\staff {score}\n\\ts 4 4\n';
+const header =
+  '\\title "t"\n\\tempo 100\n.\n\\track "P"\n\\staff {score}\n\\ts 4 4\n';
 
 // 実際の楽譜
 check(
   "auld_lang_syne.musicxml",
-  new Uint8Array(Deno.readFileSync(`${root}src/musicxml/auld_lang_syne.musicxml`)),
+  new Uint8Array(
+    Deno.readFileSync(`${root}src/musicxml/auld_lang_syne.musicxml`),
+  ),
   { notes: 110 },
 );
-for (const file of [...Deno.readDirSync(`${root}tests`)].map((entry) => entry.name).sort()) {
+for (
+  const file of [...Deno.readDirSync(`${root}tests`)].map((entry) => entry.name)
+    .sort()
+) {
   if (!file.endsWith(".alphatex")) continue;
   check(file, Deno.readTextFileSync(`${root}tests/${file}`));
 }
 
 // 作った楽譜
-check("repeat (小節 1-3 を 2 回)", `${header}\\ro 3.3.4 4.3.4 5.3.4 6.3.4 | 3.2.2 4.2.2 | \\rc 2 8.3.4 9.3.4 10.3.4 11.3.4 |`, {
-  notes: 20,
-  playedBars: 6,
-  passes: 2,
-});
-check("1番かっこ・2番かっこ", `${header}\\ro 3.3.1 | \\ae 1 5.3.1 \\rc 2 | \\ae 2 7.3.1 | 8.3.1 |`);
-check("2 声部", `${header}5.1.2 5.1.2 | 5.2.1 |\n\\voice\n3.3.1 | 0.4.2 0.4.2 |`, { notes: 6 });
-check("タイ (タイの先は数えない)", `${header}3.3.2 -.3.2 5.3.2 5.3.2 | 3.3.1 |`, { notes: 4 });
-check("和音・休符・デッド音 (デッド音は一覧に入れない)", `${header}(3.3 2.2).4 r.4 x.3.4 5.3.4 | 3.3.1 |`, {
-  excluded: 1,
-  notes: 4,
-});
-check("装飾音符 (一覧に入れない)", `${header}2.3.4{gr} 3.3.4 5.3.4 6.3.4 7.3.4 | 3.3.1 |`, {
-  excluded: 1,
-  notes: 5,
-});
-check("テンポ変化", `${header}3.3.4 4.3.4 5.3.4 6.3.4 | \\tempo 60 3.3.4 4.3.4 5.3.4 6.3.4 | \\tempo 180 3.3.1 |`, {
-  notes: 9,
-});
-check("2 つの Track", `${header}3.3.1 | 4.3.1 |\n\\track "Q"\n\\staff {score}\n5.3.1 | 6.3.1 |`, { notes: 4 });
-
+check(
+  "repeat (小節 1-3 を 2 回)",
+  `${header}\\ro 3.3.4 4.3.4 5.3.4 6.3.4 | 3.2.2 4.2.2 | \\rc 2 8.3.4 9.3.4 10.3.4 11.3.4 |`,
+  {
+    notes: 20,
+    playedBars: 6,
+    passes: 2,
+  },
+);
+check(
+  "1番かっこ・2番かっこ",
+  `${header}\\ro 3.3.1 | \\ae 1 5.3.1 \\rc 2 | \\ae 2 7.3.1 | 8.3.1 |`,
+);
+check(
+  "2 声部",
+  `${header}5.1.2 5.1.2 | 5.2.1 |\n\\voice\n3.3.1 | 0.4.2 0.4.2 |`,
+  { notes: 6 },
+);
+check(
+  "タイ (タイの先は数えない)",
+  `${header}3.3.2 -.3.2 5.3.2 5.3.2 | 3.3.1 |`,
+  { notes: 4 },
+);
+check(
+  "和音・休符・デッド音 (デッド音は一覧に入れない)",
+  `${header}(3.3 2.2).4 r.4 x.3.4 5.3.4 | 3.3.1 |`,
+  {
+    excluded: 1,
+    notes: 4,
+  },
+);
+check(
+  "装飾音符 (一覧に入れない)",
+  `${header}2.3.4{gr} 3.3.4 5.3.4 6.3.4 7.3.4 | 3.3.1 |`,
+  {
+    excluded: 1,
+    notes: 5,
+  },
+);
+check(
+  "テンポ変化",
+  `${header}3.3.4 4.3.4 5.3.4 6.3.4 | \\tempo 60 3.3.4 4.3.4 5.3.4 6.3.4 | \\tempo 180 3.3.1 |`,
+  {
+    notes: 9,
+  },
+);
+check(
+  "2 つの Track",
+  `${header}3.3.1 | 4.3.1 |\n\\track "Q"\n\\staff {score}\n5.3.1 | 6.3.1 |`,
+  { notes: 4 },
+);
