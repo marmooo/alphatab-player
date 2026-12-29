@@ -10,6 +10,26 @@ import {
   strFromU8,
   unzipSync,
 } from "https://cdn.jsdelivr.net/npm/fflate@0.8.4/+esm";
+import { readTempoMap, ticksToSeconds } from "./midi-tempo.js";
+import { collectPlayedNotes } from "./played-notes.js";
+
+// ---- 外部のアプリ (alphatab-trainer など) から使うための公開 ----
+// このファイルは、ページの本体として読むほか、別のアプリから import して使える。
+// import するだけで画面の組み立て (boot) まで行うので、使う側のページには、このアプリと同じ DOM (id) を置く。
+// 使い方は、末尾の `player` (今の状態) と `listPlayedNotes` (再生順の音符)、playerEvents (状態の変化) を参照。
+
+/**
+ * 状態の変化を知らせる。type と、いつ起きるか:
+ * - "apiready": alphaTab の API (player.api) ができた
+ * - "midyready": Midy と MIDIPlayer (player.midy / player.midiPlayer) ができた
+ * - "midiloaded": 再生用の MIDI を (読み込み・移調で) 作り直した。音符の一覧を作り直すとき
+ * - "tracks": 表示する Track の選択が変わった
+ * - "rendered": 楽譜の描画が終わった (音符の位置が確定した)
+ */
+export const playerEvents = new EventTarget();
+function emit(type) {
+  playerEvents.dispatchEvent(new Event(type));
+}
 
 function toggleDarkMode() {
   const html = document.documentElement;
@@ -112,6 +132,8 @@ let api = null;
 let audioContext = null;
 let midy = null;
 let midiTempoMap = null; // createMidiBytes 後の tempo map (tick→秒)
+let midiTickShift = 0; // createMidiBytes の tickShift (装飾音符で全体がずれる tick 数)
+let midiTickLookup = null; // createMidiBytes の MidiTickLookup (リピート展開後の小節の並び)
 let midiPlayer = null; // @marmooo/midi-player wrapper (optional UI); we bridge directly too
 
 // ---- Midy bridge (from alphatab-midy.wip.js) ----
@@ -139,82 +161,17 @@ function createMidiBytes() {
   const midiFile = new alphaTab.midi.MidiFile();
   midiFile.format = alphaTab.midi.MidiFileFormat.SingleTrackMultiChannel;
   const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midiFile, true);
-  new alphaTab.midi.MidiFileGenerator(api.score, api.settings, handler)
-    .generate();
-  return { bytes: midiFile.toBinary(), tickShift: handler.tickShift };
-}
-
-function readTempoMap(bytes) {
-  const ticksPerQuarter = (bytes[12] << 8) | bytes[13];
-  const tempos = [];
-  let position = 8 +
-    ((bytes[4] << 24) | (bytes[5] << 16) | (bytes[6] << 8) | bytes[7]);
-  while (position + 8 <= bytes.length) {
-    const trackEnd = position + 8 +
-      ((bytes[position + 4] << 24) | (bytes[position + 5] << 16) |
-        (bytes[position + 6] << 8) | bytes[position + 7]);
-    let index = position + 8;
-    let tick = 0;
-    let running = 0;
-    while (index < trackEnd) {
-      let delta = 0;
-      while (bytes[index] & 0x80) delta = delta * 128 + (bytes[index++] & 0x7f);
-      delta = delta * 128 + bytes[index++];
-      tick += delta;
-      const status = bytes[index];
-      if (status === 0xff) {
-        const type = bytes[index + 1];
-        let length = 0;
-        let next = index + 2;
-        while (bytes[next] & 0x80) {
-          length = length * 128 + (bytes[next++] & 0x7f);
-        }
-        length = length * 128 + bytes[next++];
-        if (type === 0x51 && length === 3) {
-          tempos.push({
-            tick,
-            microsPerQuarter: (bytes[next] << 16) | (bytes[next + 1] << 8) |
-              bytes[next + 2],
-          });
-        }
-        index = next + length;
-      } else if (status === 0xf0 || status === 0xf7) {
-        let length = 0;
-        let next = index + 1;
-        while (bytes[next] & 0x80) {
-          length = length * 128 + (bytes[next++] & 0x7f);
-        }
-        length = length * 128 + bytes[next++];
-        index = next + length;
-      } else {
-        if (status & 0x80) {
-          running = status;
-          index++;
-        }
-        index += (running & 0xf0) === 0xc0 || (running & 0xf0) === 0xd0 ? 1 : 2;
-      }
-    }
-    position = trackEnd;
-  }
-  tempos.sort((a, b) => a.tick - b.tick);
-  if (tempos.length === 0 || tempos[0].tick > 0) {
-    tempos.unshift({ tick: 0, microsPerQuarter: 500000 });
-  }
-  return { ticksPerQuarter, tempos };
-}
-
-function ticksToSeconds(tick, tempoMap) {
-  let seconds = 0;
-  for (let i = 0; i < tempoMap.tempos.length; i++) {
-    const start = tempoMap.tempos[i].tick;
-    if (start >= tick) break;
-    const end = i + 1 < tempoMap.tempos.length
-      ? Math.min(tempoMap.tempos[i + 1].tick, tick)
-      : tick;
-    seconds += (end - start) / tempoMap.ticksPerQuarter *
-      tempoMap.tempos[i].microsPerQuarter / 1e6;
-  }
-  return seconds;
+  const generator = new alphaTab.midi.MidiFileGenerator(
+    api.score,
+    api.settings,
+    handler,
+  );
+  generator.generate();
+  return {
+    bytes: midiFile.toBinary(),
+    tickShift: handler.tickShift,
+    tickLookup: generator.tickLookup,
+  };
 }
 
 // 1小節の拍の位置 (小節先頭からの全音符単位)。6/8・9/8・12/8 は付点4分を1拍。弱起は後ろから数える
@@ -1111,6 +1068,7 @@ async function ensureMidy() {
     if (!Number.isNaN(speed)) midy.tempo = speed;
   }
   midyReady = true;
+  emit("midyready");
   return midy;
 }
 
@@ -1247,9 +1205,11 @@ function showPlayerPosition(ms) {
 
 async function loadMidyFromScore(transposeSemitones = 0) {
   await ensureMidy();
-  const { bytes, tickShift } = createMidiBytes();
+  const { bytes, tickShift, tickLookup } = createMidiBytes();
   const tempoMap = readTempoMap(bytes);
   midiTempoMap = tempoMap;
+  midiTickShift = tickShift;
+  midiTickLookup = tickLookup;
   metronomeBeats = buildMetronomeBeats(api.score, tempoMap, tickShift);
   if (!metronomeBeats.length) ensureMetronomeBeatsFallback();
   let midiBytes = bytes;
@@ -1270,6 +1230,7 @@ async function loadMidyFromScore(transposeSemitones = 0) {
   currentTotalTime = durationMsFromMedia();
   showPlayerPosition(0);
   pushCursorPosition(0);
+  emit("midiloaded");
   return bytes;
 }
 
@@ -1496,6 +1457,7 @@ function initAlphaTab() {
 
   // APIインスタンスの作成
   api = new alphaTab.AlphaTabApi(alphaTabContainer, settings);
+  emit("apiready");
 
   // ビューポート幅が後から確定したとき（iOS の flex で起きやすい）再描画する
   if (alphaTabViewport && typeof ResizeObserver !== "undefined") {
@@ -1659,7 +1621,10 @@ function initAlphaTab() {
   });
 
   // Note namesは描画結果の座標が確定してから描く (Zoom・Tracks・Lyrics・レイアウトの変更で描き直される)
-  api.postRenderFinished.on(drawNoteNames);
+  api.postRenderFinished.on(() => {
+    drawNoteNames();
+    emit("rendered");
+  });
 
   // 8. エラーハンドリング
   api.error.on((err) => {
@@ -2243,15 +2208,18 @@ async function changeTransposition(semitones) {
   // LayoutTransposeは displayTranspositionPitches のみなので、MIDI は別途半音シフトする
   if (api.isReadyForPlayback && midyReady) {
     try {
-      const { bytes, tickShift } = createMidiBytes();
+      const { bytes, tickShift, tickLookup } = createMidiBytes();
       const tempoMap = readTempoMap(bytes);
       midiTempoMap = tempoMap;
+      midiTickShift = tickShift;
+      midiTickLookup = tickLookup;
       metronomeBeats = buildMetronomeBeats(api.score, tempoMap, tickShift);
       if (!metronomeBeats.length) ensureMetronomeBeatsFallback();
       const midiBytes = transposeSemitones !== 0
         ? transposeMidiBytes(bytes, transposeSemitones)
         : bytes;
       await swapMidi(midiBytes);
+      emit("midiloaded");
     } catch (err) {
       console.error("changeTransposition: MIDI reload failed", err);
       updateStatus("error", msg("failedTransposeAudio"));
@@ -2729,6 +2697,7 @@ function applyTrackSelection() {
   const tracks = selectedTracks();
   if (tracks.length === 0) return;
   updateTrackLabel();
+  emit("tracks");
   api.renderTracks(tracks);
 }
 
@@ -3257,6 +3226,60 @@ function setupEventListeners() {
   });
 }
 
+/**
+ * 再生順 (リピートは展開済み) の音符の一覧。採点など、音符を「いつ・どの高さで」で扱うアプリ用。
+ * 時刻 sec は、テンポ 1.0 (楽譜どおり) の秒で、Midy の currentTime() と同じ単位。
+ * 移調 (設定の移調) の分は pitch に含まれる。詳しくは played-notes.js。
+ * MIDI を作る前 (midiloaded の前) は空を返す。
+ * @param {object[]} [tracks] 対象の Track。省略時は、いま表示している Track
+ * @returns {import("./played-notes.js").PlayedNote[]}
+ */
+export function listPlayedNotes(tracks) {
+  if (!api || !api.score || !midiTickLookup || !midiTempoMap) return [];
+  const targets = tracks ?? selectedTracks();
+  const trackIndexes = new Set();
+  for (let i = 0; i < targets.length; i++) trackIndexes.add(targets[i].index);
+  return collectPlayedNotes({
+    score: api.score,
+    tickLookup: midiTickLookup,
+    tickShift: midiTickShift,
+    toSeconds: (tick) => ticksToSeconds(tick, midiTempoMap),
+    trackIndexes,
+    transpose: transposeSemitones,
+    graceTypeNone: alphaTab.model.GraceType.None,
+  });
+}
+
+/**
+ * いまの状態 (getter なので、読むたびに最新)。まだできていないものは null。
+ */
+export const player = {
+  get api() {
+    return api;
+  },
+  get midy() {
+    return midy;
+  },
+  get midiPlayer() {
+    return midiPlayer;
+  },
+  get audioContext() {
+    return audioContext;
+  },
+  /** 楽譜の入れ物 (#alphaTab)。音符の座標は、この要素が基準 */
+  get container() {
+    return alphaTabContainer;
+  },
+  /** 楽譜と読み込み表示を載せた枠 (#viewportContainer)。画面の中央に出すものの置き場 */
+  get viewport() {
+    return viewportContainer;
+  },
+  get transposeSemitones() {
+    return transposeSemitones;
+  },
+  msg,
+};
+
 // ページロード時に初期化実行 (type=module は defer 相当なので readyState を見る)
 function boot() {
   const darkBtn = document.getElementById("toggleDarkMode");
@@ -3269,7 +3292,12 @@ function boot() {
   const langSelect = document.getElementById("lang");
   if (langSelect) {
     langSelect.addEventListener("change", () => {
-      location.href = `/alphatab-player/${langSelect.value}/`;
+      // このアプリの置き場所 (/alphatab-player/ や、import して使うアプリの場所) を保ったまま、言語だけ変える
+      const base = location.pathname.replace(
+        /(?:(?:en|ja)\/)?(?:index\.html)?$/,
+        "",
+      );
+      location.href = `${base}${langSelect.value}/`;
     });
   }
 
